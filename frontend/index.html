@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#03090b" />
+  <title>X-TERMINAL | Image Processing Lab</title>
+  <link rel="stylesheet" href="css/style.css" />
+</head>
+<body>
+  <div class="matrix-rain" id="matrixRain" aria-hidden="true"></div>
+  <div class="app-shell">
+    <header class="app-header">
+      <div class="header-brand">
+        <div class="x-mark x-mark-header" data-x-mark aria-hidden="true"></div>
+        <div class="brand-copy">
+          <div class="brand-name"><span>X-TERMINAL</span><i>|</i> IMAGE PROCESSING TOOLBOX</div>
+          <div class="brand-sub">Explore <b>•</b> Process <b>•</b> Analyze</div>
+        </div>
+      </div>
+
+      <div class="arch-identity" aria-label="Arch Linux inspired workstation">
+        <div class="arch-symbol" aria-hidden="true">A</div>
+        <div><strong>Arch Linux</strong><small>Open source image lab</small></div>
+      </div>
+
+      <div class="header-actions">
+        <button class="icon-button" id="sidebarToggle" type="button" aria-label="Toggle sidebar" title="Toggle sidebar">☷</button>
+        <button class="header-button" id="aboutBtn" type="button"><span aria-hidden="true">ⓘ</span> About</button>
+        <button class="header-button" id="helpBtn" type="button"><span aria-hidden="true">?</span> Help</button>
+        <button class="theme-button" id="themeToggle" type="button" aria-label="Switch to light theme" title="Switch theme">
+          <span aria-hidden="true">◐</span><span class="theme-label">LIGHT</span>
+        </button>
+      </div>
+    </header>
+
+    <div class="app-layout">
+      <aside class="sidebar" id="sidebar">
+        <div class="sidebar-heading">
+          <span class="eyebrow">WORKSPACE / NAVIGATION</span>
+          <h2>Image Lab</h2>
+        </div>
+        <button class="overview-link active" id="overviewBtn" type="button">
+          <span class="overview-icon" aria-hidden="true">⌂</span>
+          <span><strong>Labs Overview</strong><small>All available modules</small></span>
+          <span class="nav-chevron" aria-hidden="true">›</span>
+        </button>
+        <nav class="labs-nav" id="labsNav" aria-label="Image processing labs">
+          <div class="nav-loading"><span class="loading-dot"></span> Connecting to lab registry…</div>
+        </nav>
+        <div class="sidebar-footer">
+          <div class="x-mark x-mark-footer" data-x-mark aria-hidden="true"></div>
+          <div><strong>X-TERMINAL</strong><span>IMAGE PROCESSING LAB</span></div>
+          <span class="connection-state"><i></i> API LINK READY</span>
+        </div>
+      </aside>
+
+      <main class="main-area">
+        <div class="toolbar">
+          <div class="toolbar-group">
+            <button class="action-button action-green" id="uploadBtn" type="button">
+              <span class="button-icon" aria-hidden="true">⇧</span> Upload Image
+            </button>
+            <input type="file" id="fileInput" accept="image/png,image/jpeg,image/jpg,image/bmp,image/webp" hidden />
+            <button class="action-button" id="sampleBtn" type="button" disabled title="Sample images are not available in this build">
+              <span class="button-icon" aria-hidden="true">▧</span> Open Sample <span class="button-chevron">⌄</span>
+            </button>
+            <button class="action-button" id="resetBtn" type="button">
+              <span class="button-icon" aria-hidden="true">↻</span> Reset
+            </button>
+          </div>
+          <div class="toolbar-group toolbar-end">
+            <button class="action-button properties-toggle" id="propertiesToggle" type="button">Operation Properties</button>
+            <button class="action-button action-run" id="runBtn" type="button" disabled>
+              <span class="button-icon" aria-hidden="true">▶</span> Run Operation
+            </button>
+          </div>
+        </div>
+
+        <div class="workbench">
+          <section class="center-column">
+            <section class="workspace" aria-label="Image workspace">
+              <article class="image-card original-card">
+                <header class="card-header">
+                  <div class="card-title"><span class="card-icon" aria-hidden="true">▧</span><strong>Original Image</strong><span class="image-tag">SOURCE</span></div>
+                  <span class="card-dims" id="origDims">— × —</span>
+                </header>
+                <div class="image-frame" id="originalFrame">
+                  <img id="imgOriginal" alt="Original uploaded image" />
+                  <div class="frame-empty" id="originalEmpty">
+                    <span class="drop-icon" aria-hidden="true">⇧</span>
+                    <strong>Drop an image to begin</strong>
+                    <span>or select a file from your workstation</span>
+                    <button class="text-action" id="emptyUploadBtn" type="button">CHOOSE IMAGE</button>
+                  </div>
+                  <span class="frame-corner corner-tl"></span><span class="frame-corner corner-br"></span>
+                </div>
+                <footer class="image-card-footer">
+                  <span id="origFilename">NO IMAGE LOADED</span>
+                  <span id="origChannels">— CHANNELS</span>
+                  <div class="zoom-controls" aria-label="Image zoom controls">
+                    <button id="zoomOutBtn" type="button" aria-label="Zoom out" title="Zoom out">−</button>
+                    <span id="zoomValue">100%</span>
+                    <button id="zoomInBtn" type="button" aria-label="Zoom in" title="Zoom in">+</button>
+                    <button id="fitImageBtn" type="button" title="Fit image">FIT</button>
+                  </div>
+                </footer>
+              </article>
+
+              <div class="compare-bridge" aria-hidden="true"><span>⇄</span></div>
+
+              <article class="image-card processed-card">
+                <header class="card-header">
+                  <div class="card-title"><span class="card-icon processed-icon" aria-hidden="true">✣</span><strong>Processed Image</strong></div>
+                  <div class="card-header-actions">
+                    <span class="result-badge status-ready" id="resultStatusBadge">READY</span>
+                    <button class="icon-button fullscreen-button" id="fullscreenBtn" type="button" aria-label="View processed image fullscreen" title="Fullscreen preview">⛶</button>
+                  </div>
+                </header>
+                <div class="image-frame processed-frame" id="processedFrame">
+                  <div class="frame-empty processed-empty" id="processedEmpty">
+                    <span class="processed-placeholder" aria-hidden="true">⌁</span>
+                    <strong>Awaiting operation</strong>
+                    <span>Results appear here after processing.</span>
+                  </div>
+                  <div class="comparison-layer" id="comparisonLayer" hidden>
+                    <img id="imgProcessed" alt="Processed image result" />
+                    <img id="compareOriginal" alt="" aria-hidden="true" />
+                    <span class="compare-divider" aria-hidden="true"></span>
+                    <span class="compare-label compare-before">SOURCE</span>
+                    <span class="compare-label compare-after">RESULT</span>
+                  </div>
+                  <span class="frame-corner corner-tl"></span><span class="frame-corner corner-br"></span>
+                </div>
+                <div class="compare-control" id="compareControl" hidden>
+                  <span>SOURCE</span>
+                  <input id="compareSlider" type="range" min="0" max="100" value="50" aria-label="Compare original and processed images" />
+                  <span>RESULT</span>
+                </div>
+                <footer class="image-card-footer result-footer">
+                  <span id="processedOperation">NO RESULT YET</span>
+                  <div class="result-actions">
+                    <button class="mini-action" id="downloadBtn" type="button" disabled>⇩ Download</button>
+                    <button class="mini-action" id="runAgainBtn" type="button" hidden>↻ Run Again</button>
+                  </div>
+                </footer>
+              </article>
+            </section>
+
+            <section class="execution-console" id="executionConsole" aria-label="Execution console">
+              <header class="console-header">
+                <div class="console-tabs" role="tablist" aria-label="Execution details">
+                  <button class="console-tab active" data-tab="log" role="tab" aria-selected="true" type="button">⌁ Execution Log</button>
+                  <button class="console-tab" data-tab="info" role="tab" aria-selected="false" type="button">▧ Image Info</button>
+                  <button class="console-tab" data-tab="stats" role="tab" aria-selected="false" type="button">▥ Statistics</button>
+                </div>
+                <button class="icon-button console-collapse" id="collapseConsole" type="button" aria-label="Collapse console" title="Collapse console">⌄</button>
+              </header>
+              <div class="console-body">
+                <div class="console-panel active" id="panelLog" role="tabpanel">
+                  <div class="log-entries" id="logEntries" aria-live="polite"></div>
+                </div>
+                <div class="console-panel" id="panelInfo" role="tabpanel"><div class="info-grid" id="infoGrid"></div></div>
+                <div class="console-panel" id="panelStats" role="tabpanel"><div class="stats-grid" id="statsGrid"></div></div>
+              </div>
+            </section>
+          </section>
+
+          <aside class="properties-panel" id="propertiesPanel">
+            <header class="properties-header">
+              <span class="properties-gear" aria-hidden="true">⚙</span>
+              <div><span class="eyebrow">CONFIGURATION</span><h2>Operation Properties</h2></div>
+              <button class="icon-button properties-close" id="propertiesClose" type="button" aria-label="Close properties">×</button>
+            </header>
+            <div class="properties-content">
+              <div class="selected-operation">
+                <span class="operation-mark" aria-hidden="true">▦</span>
+                <span id="panelOpName">Select a lab operation</span>
+              </div>
+              <div class="parameter-list" id="propertiesContent">
+                <div class="properties-empty"><span aria-hidden="true">⌖</span><p>Choose an operation from the lab index to configure its supported parameters.</p></div>
+              </div>
+              <div class="result-card" id="resultCard" data-status="ready">
+                <div class="result-card-top"><span class="result-indicator" id="execStatusIndicator"></span><div><span class="eyebrow">LAST EXECUTION</span><strong id="execStatusText">READY</strong></div></div>
+                <p id="resultMessage">Upload an image and select an operation to start.</p>
+                <button class="action-button action-run action-full" id="executeOpBtn" type="button" disabled>▶ Execute Operation</button>
+              </div>
+            </div>
+          </aside>
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <div class="toast-container" id="toastContainer" aria-live="polite"></div>
+  <dialog class="info-dialog" id="infoDialog">
+    <form method="dialog">
+      <button class="icon-button dialog-close" aria-label="Close">×</button>
+      <span class="eyebrow" id="dialogEyebrow">SYSTEM INFORMATION</span>
+      <h2 id="dialogTitle">X-TERMINAL</h2>
+      <p id="dialogText"></p>
+    </form>
+  </dialog>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
