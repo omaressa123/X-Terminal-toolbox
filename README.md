@@ -32,7 +32,7 @@ Processed images are stored as the active image, allowing multiple operations to
 - Interactive source/result comparison slider
 - MSE, RMSE, and PSNR metrics for source/result comparisons
 - NLM denoising and Wiener deblurring restoration tools
-- 31 configurable image-processing operations
+- 49 configurable image-processing operations
 - Sequential processing with active result images
 - Dynamic operation parameter controls
 - Image metadata and execution statistics
@@ -190,8 +190,14 @@ python backend/main.py
 |---|---|
 | Canny Edge | Lower and upper thresholds |
 | Sobel Combined | Kernel size |
+| Sobel Horizontal (Gx) | Preserve or process border pixels |
+| Sobel Vertical (Gy) | Preserve or process border pixels |
+| Sobel Diagonal (Gd) | Preserve or process border pixels |
 | Low Pass | Kernel size and sigma |
 | High Pass | Kernel size and sigma |
+| Laplacian Filter | Kernel size and border handling |
+| Image Normalization | Min-max output range |
+| DFT Ideal Low-Pass | Cutoff frequency |
 
 ### 04 — Geometric Tools
 
@@ -227,6 +233,53 @@ python backend/main.py
 |---|---|
 | Denoise (NLM) | Luma and color strength |
 | Deblur (Wiener) | Blur radius and regularization |
+| Minimum Filter | Kernel size and border handling |
+| Maximum Filter | Kernel size and border handling |
+
+### 09 — Spatial Domain
+
+| Operation | Adjustable Parameters |
+|---|---|
+| Laplacian Filter | 1×1 or 3×3 kernel; preserve or process borders |
+| Image Normalization | Min-max scaling to 0–255 |
+
+### 10 — Frequency Domain
+
+| Operation | Adjustable Parameters |
+|---|---|
+| DFT Ideal Low-Pass | Circular cutoff frequency |
+
+The frequency operation returns DFT magnitude before and after shifting, the
+ideal filter mask, filtered spectrum, normalized IDFT result, optimal padded
+dimensions, and filter parameters.
+
+### 11 — Image Segmentation
+
+| Operation | Adjustable Parameters |
+|---|---|
+| Threshold Segmentation | Global threshold |
+| Automatic Iterative Threshold | Initial threshold, tolerance, maximum iterations |
+| Edge-Based Segmentation (LoG) | Gaussian sigma and edge threshold |
+| 4-Way Region Growing | Zero-based seed `(x, y)`, similarity threshold and criterion |
+
+### 12 — Morphological Processing
+
+| Operation | Adjustable Parameters |
+|---|---|
+| Erosion, Dilation, Gradient, Opening, Closing | Structuring-element size and shape, iterations, binary threshold |
+
+### 13 — Image Compression
+
+| Operation | Adjustable Parameters |
+|---|---|
+| Huffman Encode / Decode | Lossless or lossy mode; lossy quantization step |
+
+The compression analysis includes the byte histogram, symbol probabilities,
+Huffman codes, encoded/reconstructed images, compression ratio, MSE, RMSE, and
+PSNR. Compression ratio includes the encoded stream and codebook/header sizes.
+
+Median, minimum, and maximum order-statistics filters preserve original border
+pixels by default while only filtering pixels with a complete neighborhood.
 
 ---
 
@@ -240,6 +293,16 @@ python backend/main.py
 | `GET` | `/api/image/{image_id}` | Retrieve uploaded image metadata |
 | `POST` | `/api/compare` | Compare two stored images and return image-quality metrics |
 | `POST` | `/api/process/{lab_id}/{operation_id}` | Apply an operation |
+
+Advanced operations can opt into a JSON analysis response, including the
+processed PNG, numerical results, and intermediate PNG visualizations:
+
+```text
+POST /api/process/lab10/frequency_lowpass?analysis=true
+```
+
+Without `analysis=true`, the existing PNG response and `X-Image-ID` /
+`X-Metadata` headers are retained.
 
 ### Upload Example
 

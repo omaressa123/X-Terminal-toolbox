@@ -729,6 +729,110 @@ select:focus-visible {
   overflow: auto;
 }
 
+.analysis-panel {
+  flex: 0 0 auto;
+  max-height: 38vh;
+  margin: 0 16px 10px;
+  padding: 12px;
+  overflow: auto;
+  border: 1px solid var(--border-strong);
+  border-radius: 5px;
+  background: var(--surface);
+  scrollbar-color: rgba(0, 255, 136, 0.25) transparent;
+  scrollbar-width: thin;
+}
+
+.analysis-header h2 {
+  margin: 4px 0 0;
+  color: var(--green-bright);
+  font: 600 11px var(--mono);
+  text-transform: uppercase;
+}
+
+.analysis-summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(125px, 1fr));
+  gap: 7px;
+  margin: 10px 0;
+}
+
+.analysis-summary .info-item {
+  min-width: 0;
+  padding: 7px;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  background: var(--surface-raised);
+}
+
+.analysis-summary .info-item strong {
+  overflow-wrap: anywhere;
+}
+
+.analysis-images {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 8px;
+}
+
+.analysis-figure {
+  min-width: 0;
+  margin: 0;
+  padding: 6px;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  background: rgba(0, 0, 0, 0.2);
+}
+
+.analysis-figure img {
+  display: block;
+  width: 100%;
+  max-height: 150px;
+  object-fit: contain;
+  image-rendering: auto;
+}
+
+.analysis-figure figcaption {
+  margin-top: 6px;
+  color: var(--muted);
+  font: 8px/1.4 var(--mono);
+  text-align: center;
+}
+
+.analysis-details {
+  margin-top: 9px;
+  color: var(--muted);
+  font-size: 9px;
+}
+
+.analysis-details summary {
+  padding: 6px 0;
+  color: var(--green-bright);
+  cursor: pointer;
+}
+
+.analysis-details table {
+  width: 100%;
+  border-collapse: collapse;
+  font: 9px var(--mono);
+}
+
+.analysis-details th,
+.analysis-details td {
+  padding: 4px 7px;
+  border: 1px solid var(--border);
+  text-align: right;
+}
+
+.analysis-details th:first-child,
+.analysis-details td:first-child {
+  text-align: left;
+}
+
+.analysis-details p {
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+}
+
 .image-card {
   display: flex;
   flex-direction: column;
@@ -1585,6 +1689,11 @@ select:focus-visible {
     padding-right: 10px;
     padding-left: 10px;
   }
+
+  .analysis-panel {
+    margin-right: 10px;
+    margin-left: 10px;
+  }
 }
 
 @media (max-width: 980px) {
@@ -1737,6 +1846,12 @@ select:focus-visible {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: minmax(180px, 1fr) minmax(180px, 1fr);
     gap: 9px;
+    padding: 8px;
+  }
+
+  .analysis-panel {
+    max-height: 32vh;
+    margin: 0 8px 8px;
     padding: 8px;
   }
 

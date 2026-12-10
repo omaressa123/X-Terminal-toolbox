@@ -27,12 +27,12 @@ export const api = {
     return res.json();
   },
 
-  async processImage(imageId, labId, operationId, params = {}) {
+  async processImage(imageId, labId, operationId, params = {}, analysis = false) {
     const form = new FormData();
     form.append("image_id", imageId);
     form.append("params", JSON.stringify(params));
     const res = await fetch(
-      `${BASE}/api/process/${encodeURIComponent(labId)}/${encodeURIComponent(operationId)}`,
+      `${BASE}/api/process/${encodeURIComponent(labId)}/${encodeURIComponent(operationId)}${analysis ? "?analysis=true" : ""}`,
       {
         method: "POST",
         body: form,
@@ -41,6 +41,34 @@ export const api = {
     if (!res.ok) {
       const text = await res.text().catch(() => "");
       throw new Error(text || `Processing failed (${res.status})`);
+    }
+    if (res.headers.get("content-type")?.includes("application/json")) {
+      const payload = await res.json();
+      const toBlob = (encoded, type) => {
+        const binary = atob(encoded);
+        const bytes = new Uint8Array(binary.length);
+        for (let index = 0; index < binary.length; index += 1) {
+          bytes[index] = binary.charCodeAt(index);
+        }
+        return new Blob([bytes], { type });
+      };
+      const blob = toBlob(payload.result.image_base64, payload.result.media_type);
+      return {
+        blob,
+        metadata: {
+          "x-metadata": JSON.stringify({
+            operation: payload.operation,
+            parameters: payload.parameters,
+          }),
+        },
+        url: URL.createObjectURL(blob),
+        resultImageId: payload.image_id,
+        results: payload.results || {},
+        visualizations: (payload.visualizations || []).map((item) => ({
+          ...item,
+          url: URL.createObjectURL(toBlob(item.image_base64, item.media_type)),
+        })),
+      };
     }
     const blob = await res.blob();
     const metadata = {};

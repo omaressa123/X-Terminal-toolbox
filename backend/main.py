@@ -1,5 +1,6 @@
 # Image Processing Toolbox - FastAPI Backend
 from io import BytesIO
+import base64
 import json
 import math
 import os
@@ -10,9 +11,19 @@ import cv2
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 import numpy as np
 from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont, ImageOps
+
+if __package__:
+    from .advanced_image_ops import ADVANCED_OPERATION_IDS, process_advanced, visualization_payload
+else:
+    from advanced_image_ops import ADVANCED_OPERATION_IDS, process_advanced, visualization_payload
+
+
+MAX_UPLOAD_BYTES = 25 * 1024 * 1024
+MAX_IMAGE_PIXELS = 40_000_000
 
 
 # ---------- Utilities ----------
@@ -141,8 +152,13 @@ def apply_gaussian(image, radius=2.0):
     return image.filter(ImageFilter.GaussianBlur(radius=float(radius)))
 
 
-def apply_median(image, size=3):
-    return image.filter(ImageFilter.MedianFilter(size=_odd_kernel(size, 3)))
+def apply_median(image, size=3, ignore_padding=True):
+    result, _, _ = process_advanced(
+        image,
+        "median",
+        {"kernel_size": size, "ignore_padding": ignore_padding},
+    )
+    return result
 
 
 def apply_bilateral(image, diameter=9, sigma_color=75.0, sigma_space=75.0):
@@ -221,15 +237,14 @@ def apply_canny(image, threshold1=100, threshold2=200):
     return cv_to_pil(cv2.cvtColor(edges, cv2.COLOR_GRAY2BGR))
 
 
-def apply_sobel(image, kernel_size=3):
+def apply_sobel(image, kernel_size=3, ignore_padding=True):
     """Apply Sobel edge detection."""
-    cv = pil_to_cv(image)
-    gray = cv2.cvtColor(cv, cv2.COLOR_BGR2GRAY)
-    k = _odd_kernel(kernel_size, 1)
-    sx = cv2.Sobel(gray, cv2.CV_64F, 1, 0, ksize=k)
-    sy = cv2.Sobel(gray, cv2.CV_64F, 0, 1, ksize=k)
-    out = np.uint8(np.clip(np.sqrt(sx ** 2 + sy ** 2), 0, 255))
-    return cv_to_pil(cv2.cvtColor(out, cv2.COLOR_GRAY2BGR))
+    result, _, _ = process_advanced(
+        image,
+        "sobel",
+        {"kernel_size": kernel_size, "ignore_padding": ignore_padding},
+    )
+    return result
 
 
 def apply_lowpass(image, kernel_size=9, sigma=3.0):
@@ -242,12 +257,12 @@ def apply_lowpass(image, kernel_size=9, sigma=3.0):
 
 def apply_highpass(image, kernel_size=9, sigma=3.0):
     """Apply high-pass filter (edge enhancement)."""
-    cv = pil_to_cv(image)
-    k = _odd_kernel(kernel_size, 3)
-    gray = cv2.cvtColor(cv, cv2.COLOR_BGR2GRAY)
-    low_gray = cv2.GaussianBlur(gray, (k, k), float(sigma))
-    out = cv2.cvtColor(cv2.subtract(gray, low_gray), cv2.COLOR_GRAY2BGR)
-    return cv_to_pil(out)
+    result, _, _ = process_advanced(
+        image,
+        "highpass_spatial",
+        {"kernel_size": kernel_size, "sigma": sigma},
+    )
+    return result
 
 
 def apply_rotate(image, degrees=90):
@@ -377,16 +392,26 @@ _uploaded_images = {}
 
 
 def _decode_upload(data):
+    if not data:
+        raise HTTPException(status_code=400, detail="Uploaded file is empty")
+    if len(data) > MAX_UPLOAD_BYTES:
+        raise HTTPException(status_code=413, detail="Uploaded file exceeds the 25 MB limit")
     arr = np.frombuffer(data, dtype=np.uint8)
     cv = cv2.imdecode(arr, cv2.IMREAD_UNCHANGED)
     if cv is None:
         raise HTTPException(status_code=400, detail="Could not decode the uploaded image")
+    if cv.dtype != np.uint8:
+        raise HTTPException(status_code=400, detail="Only 8-bit images are supported")
+    if cv.shape[0] * cv.shape[1] > MAX_IMAGE_PIXELS:
+        raise HTTPException(status_code=413, detail="Image dimensions exceed the 40 million pixel limit")
     if cv.ndim == 2:
         pil = Image.fromarray(cv, mode="L").convert("RGB")
     elif cv.shape[2] == 4:
         pil = Image.fromarray(cv2.cvtColor(cv, cv2.COLOR_BGRA2RGBA)).convert("RGB")
-    else:
+    elif cv.shape[2] == 3:
         pil = Image.fromarray(cv2.cvtColor(cv, cv2.COLOR_BGR2RGB))
+    else:
+        raise HTTPException(status_code=400, detail="Only grayscale, RGB, or RGBA images are supported")
     return pil
 
 
@@ -448,7 +473,8 @@ LABS = {
                 {"id": "radius", "label": "Radius", "type": "number", "default": 2.0, "min": 0.1, "max": 30.0, "step": 0.1}
             ]},
             "median": {"name": "Median Blur", "parameters": [
-                {"id": "size", "label": "Kernel size", "type": "number", "default": 3, "min": 3, "max": 31, "step": 2}
+                {"id": "size", "label": "Kernel size", "type": "number", "default": 3, "min": 3, "max": 31, "step": 2},
+                {"id": "ignore_padding", "label": "Preserve border pixels", "type": "boolean", "default": True}
             ]},
             "bilateral": {"name": "Bilateral Filter", "parameters": [
                 {"id": "diameter", "label": "Diameter", "type": "number", "default": 9, "min": 1, "max": 31, "step": 1},
@@ -472,8 +498,18 @@ LABS = {
                 {"id": "threshold1", "label": "Lower threshold", "type": "number", "default": 100, "min": 0, "max": 255, "step": 1},
                 {"id": "threshold2", "label": "Upper threshold", "type": "number", "default": 200, "min": 0, "max": 255, "step": 1}
             ]},
-            "sobel": {"name": "Sobel Combined", "parameters": [
-                {"id": "kernel_size", "label": "Kernel size", "type": "number", "default": 3, "min": 1, "max": 31, "step": 2}
+            "sobel": {"name": "Sobel Combined", "analysis": True, "parameters": [
+                {"id": "kernel_size", "label": "Kernel size", "type": "number", "default": 3, "min": 1, "max": 31, "step": 2},
+                {"id": "ignore_padding", "label": "Preserve border pixels", "type": "boolean", "default": True}
+            ]},
+            "sobel_gx": {"name": "Sobel Horizontal (Gx)", "analysis": True, "parameters": [
+                {"id": "ignore_padding", "label": "Preserve border pixels", "type": "boolean", "default": True}
+            ]},
+            "sobel_gy": {"name": "Sobel Vertical (Gy)", "analysis": True, "parameters": [
+                {"id": "ignore_padding", "label": "Preserve border pixels", "type": "boolean", "default": True}
+            ]},
+            "sobel_gd": {"name": "Sobel Diagonal (Gd)", "analysis": True, "parameters": [
+                {"id": "ignore_padding", "label": "Preserve border pixels", "type": "boolean", "default": True}
             ]},
             "lowpass": {"name": "Low Pass", "parameters": [
                 {"id": "kernel_size", "label": "Kernel size", "type": "number", "default": 9, "min": 3, "max": 31, "step": 2},
@@ -551,6 +587,99 @@ LABS = {
                 {"id": "blur_sigma", "label": "Blur radius", "type": "number", "default": 2.0, "min": 0.1, "max": 20.0, "step": 0.1},
                 {"id": "regularization", "label": "Regularization", "type": "number", "default": 0.01, "min": 0.001, "max": 1.0, "step": 0.001}
             ]},
+            "minimum": {"name": "Minimum Filter", "analysis": True, "parameters": [
+                {"id": "kernel_size", "label": "Kernel size", "type": "number", "default": 3, "min": 3, "max": 31, "step": 2},
+                {"id": "ignore_padding", "label": "Preserve border pixels", "type": "boolean", "default": True}
+            ]},
+            "maximum": {"name": "Maximum Filter", "analysis": True, "parameters": [
+                {"id": "kernel_size", "label": "Kernel size", "type": "number", "default": 3, "min": 3, "max": 31, "step": 2},
+                {"id": "ignore_padding", "label": "Preserve border pixels", "type": "boolean", "default": True}
+            ]},
+        },
+    },
+    "lab9": {
+        "title": "Spatial Domain",
+        "operations": {
+            "laplacian": {"name": "Laplacian Filter", "analysis": True, "parameters": [
+                {"id": "kernel_size", "label": "Kernel size", "type": "select", "default": "3", "options": ["1", "3"]},
+                {"id": "ignore_padding", "label": "Preserve border pixels", "type": "boolean", "default": True}
+            ]},
+            "normalize": {"name": "Image Normalization", "analysis": True, "parameters": []},
+        },
+    },
+    "lab10": {
+        "title": "Frequency Domain",
+        "operations": {
+            "frequency_lowpass": {"name": "DFT Ideal Low-Pass", "analysis": True, "parameters": [
+                {"id": "cutoff", "label": "Cutoff frequency", "type": "number", "default": 30, "min": 1, "max": 4096, "step": 1}
+            ]},
+        },
+    },
+    "lab11": {
+        "title": "Image Segmentation",
+        "operations": {
+            "threshold_segment": {"name": "Threshold Segmentation", "analysis": True, "parameters": [
+                {"id": "threshold", "label": "Threshold", "type": "number", "default": 127, "min": 0, "max": 255, "step": 1}
+            ]},
+            "threshold_iterative": {"name": "Automatic Iterative Threshold", "analysis": True, "parameters": [
+                {"id": "initial_threshold", "label": "Initial threshold", "type": "number", "default": 127, "min": 0, "max": 255, "step": 1},
+                {"id": "tolerance", "label": "Stopping tolerance", "type": "number", "default": 0.5, "min": 0, "max": 10, "step": 0.1},
+                {"id": "max_iterations", "label": "Maximum iterations", "type": "number", "default": 100, "min": 1, "max": 500, "step": 1}
+            ]},
+            "edge_segment": {"name": "Edge-Based Segmentation (LoG)", "analysis": True, "parameters": [
+                {"id": "sigma", "label": "Gaussian sigma", "type": "number", "default": 1.0, "min": 0.1, "max": 20, "step": 0.1},
+                {"id": "threshold", "label": "Edge threshold", "type": "number", "default": 30, "min": 0, "max": 255, "step": 1}
+            ]},
+            "region_grow": {"name": "4-Way Region Growing", "analysis": True, "parameters": [
+                {"id": "seed_x", "label": "Seed X (column, zero-based)", "type": "number", "default": 4, "min": 0, "max": 100000, "step": 1},
+                {"id": "seed_y", "label": "Seed Y (row, zero-based)", "type": "number", "default": 5, "min": 0, "max": 100000, "step": 1},
+                {"id": "similarity_threshold", "label": "Similarity threshold", "type": "number", "default": 5, "min": 0, "max": 255, "step": 1},
+                {"id": "similarity_mode", "label": "Similarity criterion", "type": "select", "default": "region_mean", "options": ["region_mean", "seed"]}
+            ]},
+        },
+    },
+    "lab12": {
+        "title": "Morphological Processing",
+        "operations": {
+            "morph_erosion": {"name": "Erosion", "analysis": True, "parameters": [
+                {"id": "structuring_element_size", "label": "Structuring element size", "type": "number", "default": 3, "min": 1, "max": 31, "step": 2},
+                {"id": "shape", "label": "Structuring element shape", "type": "select", "default": "square", "options": ["square", "cross", "ellipse"]},
+                {"id": "iterations", "label": "Iterations", "type": "number", "default": 1, "min": 1, "max": 10, "step": 1},
+                {"id": "threshold", "label": "Binary threshold", "type": "number", "default": 127, "min": 0, "max": 255, "step": 1}
+            ]},
+            "morph_dilation": {"name": "Dilation", "analysis": True, "parameters": [
+                {"id": "structuring_element_size", "label": "Structuring element size", "type": "number", "default": 3, "min": 1, "max": 31, "step": 2},
+                {"id": "shape", "label": "Structuring element shape", "type": "select", "default": "square", "options": ["square", "cross", "ellipse"]},
+                {"id": "iterations", "label": "Iterations", "type": "number", "default": 1, "min": 1, "max": 10, "step": 1},
+                {"id": "threshold", "label": "Binary threshold", "type": "number", "default": 127, "min": 0, "max": 255, "step": 1}
+            ]},
+            "morph_gradient": {"name": "Morphological Gradient", "analysis": True, "parameters": [
+                {"id": "structuring_element_size", "label": "Structuring element size", "type": "number", "default": 3, "min": 1, "max": 31, "step": 2},
+                {"id": "shape", "label": "Structuring element shape", "type": "select", "default": "square", "options": ["square", "cross", "ellipse"]},
+                {"id": "iterations", "label": "Iterations", "type": "number", "default": 1, "min": 1, "max": 10, "step": 1},
+                {"id": "threshold", "label": "Binary threshold", "type": "number", "default": 127, "min": 0, "max": 255, "step": 1}
+            ]},
+            "morph_opening": {"name": "Opening", "analysis": True, "parameters": [
+                {"id": "structuring_element_size", "label": "Structuring element size", "type": "number", "default": 3, "min": 1, "max": 31, "step": 2},
+                {"id": "shape", "label": "Structuring element shape", "type": "select", "default": "square", "options": ["square", "cross", "ellipse"]},
+                {"id": "iterations", "label": "Iterations", "type": "number", "default": 1, "min": 1, "max": 10, "step": 1},
+                {"id": "threshold", "label": "Binary threshold", "type": "number", "default": 127, "min": 0, "max": 255, "step": 1}
+            ]},
+            "morph_closing": {"name": "Closing", "analysis": True, "parameters": [
+                {"id": "structuring_element_size", "label": "Structuring element size", "type": "number", "default": 3, "min": 1, "max": 31, "step": 2},
+                {"id": "shape", "label": "Structuring element shape", "type": "select", "default": "square", "options": ["square", "cross", "ellipse"]},
+                {"id": "iterations", "label": "Iterations", "type": "number", "default": 1, "min": 1, "max": 10, "step": 1},
+                {"id": "threshold", "label": "Binary threshold", "type": "number", "default": 127, "min": 0, "max": 255, "step": 1}
+            ]},
+        },
+    },
+    "lab13": {
+        "title": "Image Compression",
+        "operations": {
+            "compress_huffman": {"name": "Huffman Encode / Decode", "analysis": True, "parameters": [
+                {"id": "mode", "label": "Compression mode", "type": "select", "default": "lossless", "options": ["lossless", "lossy"]},
+                {"id": "quantization_step", "label": "Lossy quantization step", "type": "number", "default": 16, "min": 1, "max": 255, "step": 1}
+            ]},
         },
     },
 }
@@ -570,7 +699,7 @@ def _process_image(image, operation_id, params):
         "sharpen": lambda img, p: apply_sharpen(img),
         "unsharp": lambda img, p: apply_unsharp(img, p.get("radius", 2.0), p.get("percent", 150), p.get("threshold", 3)),
         "gaussian": lambda img, p: apply_gaussian(img, p.get("radius", 2.0)),
-        "median": lambda img, p: apply_median(img, p.get("size", 3)),
+        "median": lambda img, p: apply_median(img, p.get("size", 3), p.get("ignore_padding", True)),
         "bilateral": lambda img, p: apply_bilateral(img, p.get("diameter", 9), p.get("sigma_color", 75.0), p.get("sigma_space", 75.0)),
         "denoise": lambda img, p: apply_denoise(img, p.get("h", 10.0), p.get("h_color", 10.0)),
         "restore_denoise": lambda img, p: apply_denoise(img, p.get("h", 10.0), p.get("h_color", 10.0)),
@@ -578,7 +707,7 @@ def _process_image(image, operation_id, params):
         "smoothing": lambda img, p: apply_smoothing(img, p.get("kernel_size", 5)),
         "emboss": lambda img, p: apply_emboss(img),
         "canny": lambda img, p: apply_canny(img, p.get("threshold1", 100), p.get("threshold2", 200)),
-        "sobel": lambda img, p: apply_sobel(img, p.get("kernel_size", 3)),
+        "sobel": lambda img, p: apply_sobel(img, p.get("kernel_size", 3), p.get("ignore_padding", True)),
         "lowpass": lambda img, p: apply_lowpass(img, p.get("kernel_size", 9), p.get("sigma", 3.0)),
         "highpass": lambda img, p: apply_highpass(img, p.get("kernel_size", 9), p.get("sigma", 3.0)),
         "rotate": lambda img, p: apply_rotate(img, p.get("degrees", 90)),
@@ -620,7 +749,9 @@ async def api_health():
 
 @app.post("/api/upload")
 async def api_upload(file: UploadFile = File(...)):
-    data = await file.read()
+    data = await file.read(MAX_UPLOAD_BYTES + 1)
+    if len(data) > MAX_UPLOAD_BYTES:
+        raise HTTPException(status_code=413, detail="Uploaded file exceeds the 25 MB limit")
     image = _decode_upload(data)
     image_id = _store_image(image, file.filename or "image.png")
     arr = np.array(image)
@@ -679,15 +810,68 @@ async def api_compare(source_image_id: str = Form(...), result_image_id: str = F
 
 
 @app.post("/api/process/{lab_id}/{operation_id}")
-async def api_process(lab_id: str, operation_id: str, image_id: str = Form(...), params: str = Form("{}")):
+async def api_process(
+    lab_id: str,
+    operation_id: str,
+    image_id: str = Form(...),
+    params: str = Form("{}"),
+    analysis: bool = False,
+):
     if lab_id not in LABS or operation_id not in LABS[lab_id]["operations"]:
         raise HTTPException(status_code=404, detail="Unknown lab or operation")
     try:
         parsed_params = json.loads(params)
     except json.JSONDecodeError:
         raise HTTPException(status_code=400, detail="Invalid JSON parameters")
+    if not isinstance(parsed_params, dict):
+        raise HTTPException(status_code=400, detail="Parameters must be a JSON object")
 
     image, filename = _get_image(image_id)
+    if operation_id in ADVANCED_OPERATION_IDS:
+        try:
+            result, numerical_results, visualizations = process_advanced(
+                image,
+                operation_id,
+                parsed_params,
+            )
+        except ValueError as error:
+            raise HTTPException(status_code=400, detail=str(error)) from error
+        except cv2.error as error:
+            raise HTTPException(status_code=400, detail=f"Image processing failed: {error}") from error
+        new_id = _store_image(result, filename)
+        if analysis:
+            return JSONResponse({
+                "status": "ok",
+                "operation": operation_id,
+                "parameters": parsed_params,
+                "image_id": new_id,
+                "result": {
+                    "media_type": "image/png",
+                    "image_base64": base64.b64encode(_encode_image(result)).decode("ascii"),
+                    "width": result.width,
+                    "height": result.height,
+                },
+                "results": numerical_results,
+                "visualizations": visualization_payload(visualizations),
+            })
+        scalar_results = {
+            key: value
+            for key, value in numerical_results.items()
+            if isinstance(value, (str, int, float, bool)) or value is None
+        }
+        metadata = {
+            "operation": operation_id,
+            "parameters": parsed_params,
+            "results": scalar_results,
+        }
+        return Response(
+            content=_encode_image(result),
+            media_type="image/png",
+            headers={
+                "X-Metadata": json.dumps(metadata, allow_nan=False),
+                "X-Image-ID": new_id,
+            },
+        )
     if operation_id == "metrics":
         o = np.array(image, dtype=np.float64)
         value = psnr(o, o)
@@ -700,7 +884,12 @@ async def api_process(lab_id: str, operation_id: str, image_id: str = Form(...),
             headers={"X-Metadata": json.dumps(metadata), "X-Image-ID": image_id},
         )
 
-    result = _process_image(image, operation_id, parsed_params)
+    try:
+        result = _process_image(image, operation_id, parsed_params)
+    except HTTPException:
+        raise
+    except (TypeError, ValueError, OverflowError, cv2.error) as error:
+        raise HTTPException(status_code=400, detail=f"Invalid parameters or processing input: {error}") from error
     new_id = _store_image(result, filename)
     png = _encode_image(result)
     metadata = {"operation": operation_id, "lab": lab_id, "parameters": parsed_params}

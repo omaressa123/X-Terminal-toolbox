@@ -31,7 +31,11 @@ const labDescriptions = {
   lab6: "Histogram and equalization",
   lab7: "Point intensity operations",
   lab8: "Image repair and restoration",
-  lab9: "Edge detection",
+  lab9: "Kernel filters and intensity scaling",
+  lab10: "Fourier-domain filtering",
+  lab11: "Threshold, edge, and region methods",
+  lab12: "Binary shape operations",
+  lab13: "Encoding and reconstruction",
 };
 
 const state = {
@@ -51,6 +55,7 @@ const state = {
   lastExecution: null,
   comparisonMetrics: null,
   comparisonError: null,
+  visualizationUrls: [],
   theme: localStorage.getItem("theme") || "dark",
 };
 
@@ -427,6 +432,7 @@ async function handleFile(file) {
 }
 
 function clearProcessedResult() {
+  clearAnalysis();
   if (state.processedBlobUrl) URL.revokeObjectURL(state.processedBlobUrl);
   state.processedBlobUrl = null;
   state.processedFileName = null;
@@ -443,6 +449,15 @@ function clearProcessedResult() {
   $("#processedOperation").textContent = "NO RESULT YET";
   setResultBadge("ready");
   renderStatsGrid(null);
+}
+
+function clearAnalysis() {
+  state.visualizationUrls.forEach((url) => URL.revokeObjectURL(url));
+  state.visualizationUrls = [];
+  $("#analysisPanel").hidden = true;
+  $("#analysisSummary").replaceChildren();
+  $("#analysisImages").replaceChildren();
+  $("#analysisTables").replaceChildren();
 }
 
 function clearImage() {
@@ -486,7 +501,13 @@ async function executeOperation() {
   writeLog("INFO", `Submitting ${selectedLab}/${selectedOperation} to the image service.`);
 
   try {
-    const result = await api.processImage(state.imageId, selectedLab, selectedOperation, params);
+    const result = await api.processImage(
+      state.imageId,
+      selectedLab,
+      selectedOperation,
+      params,
+      operation.analysis === true,
+    );
     const durationMs = Math.round(performance.now() - startedAt);
     state.resultImageId = result.resultImageId || null;
     if (result.resultImageId) {
@@ -496,7 +517,14 @@ async function executeOperation() {
     state.processedBlobUrl = result.url;
     state.processedFileName = state.imageInfo?.filename || "image";
     state.processedOperation = { labId: selectedLab, operationId: selectedOperation, name: operation.name };
-    state.lastExecution = { durationMs, sizeBytes: result.blob.size, contentType: result.blob.type, metadata: result.metadata };
+    state.lastExecution = {
+      durationMs,
+      sizeBytes: result.blob.size,
+      contentType: result.blob.type,
+      metadata: result.metadata,
+      results: result.results,
+    };
+    renderAnalysis(result);
     state.comparisonMetrics = null;
     state.comparisonError = null;
 
@@ -541,6 +569,87 @@ async function executeOperation() {
     $("#executeOpBtn").disabled = !state.selectedOperation || !state.imageId;
     $("#runAgainBtn").disabled = false;
   }
+}
+
+function renderAnalysis(result) {
+  clearAnalysis();
+  const analysisResults = result.results || {};
+  const visualizations = result.visualizations || [];
+  if (!Object.keys(analysisResults).length && !visualizations.length) return;
+
+  const summaryItems = Object.entries(analysisResults).filter(
+    ([key, value]) => !["histogram", "huffman_codes", "threshold_history", "psnr_infinite"].includes(key)
+      && (value === null || ["string", "number", "boolean"].includes(typeof value)),
+  );
+  const seed = analysisResults.seed;
+  if (seed && typeof seed === "object") {
+    summaryItems.push(["seed", `x=${seed.x}, y=${seed.y}, intensity=${seed.intensity}`]);
+  }
+  for (const [key, value] of summaryItems) {
+    let display = value;
+    if (key === "psnr_db" && analysisResults.psnr_infinite) display = "∞ (lossless)";
+    else if (typeof value === "number") {
+      display = key === "compression_ratio" ? `${value.toFixed(3)}:1` : value.toFixed(4).replace(/\.?0+$/, "");
+    } else if (value === null) {
+      display = "Not defined";
+    }
+    appendInfoItem($("#analysisSummary"), key.replaceAll("_", " "), display);
+  }
+
+  for (const item of visualizations) {
+    const figure = document.createElement("figure");
+    figure.className = "analysis-figure";
+    const image = document.createElement("img");
+    image.src = item.url;
+    image.alt = item.label;
+    image.loading = "lazy";
+    const caption = document.createElement("figcaption");
+    caption.textContent = item.label;
+    figure.append(image, caption);
+    $("#analysisImages").appendChild(figure);
+    state.visualizationUrls.push(item.url);
+  }
+
+  const histogram = analysisResults.histogram;
+  if (Array.isArray(histogram) && histogram.length) {
+    const details = document.createElement("details");
+    details.className = "analysis-details";
+    const summary = document.createElement("summary");
+    summary.textContent = `Histogram probabilities and Huffman codes (${histogram.length} symbols)`;
+    const table = document.createElement("table");
+    const header = document.createElement("tr");
+    ["Value", "Count", "Probability", "Code"].forEach((label) => {
+      const cell = document.createElement("th");
+      cell.textContent = label;
+      header.appendChild(cell);
+    });
+    table.appendChild(header);
+    histogram.forEach((entry) => {
+      const row = document.createElement("tr");
+      [entry.value, entry.count, Number(entry.probability).toFixed(6), entry.code].forEach((value) => {
+        const cell = document.createElement("td");
+        cell.textContent = String(value);
+        row.appendChild(cell);
+      });
+      table.appendChild(row);
+    });
+    details.append(summary, table);
+    $("#analysisTables").appendChild(details);
+  }
+
+  const history = analysisResults.threshold_history;
+  if (Array.isArray(history) && history.length) {
+    const details = document.createElement("details");
+    details.className = "analysis-details";
+    const summary = document.createElement("summary");
+    summary.textContent = "Iterative threshold history";
+    const values = document.createElement("p");
+    values.textContent = history.map((value) => Number(value).toFixed(2)).join(" → ");
+    details.append(summary, values);
+    $("#analysisTables").appendChild(details);
+  }
+
+  $("#analysisPanel").hidden = false;
 }
 
 function setExecutionStatus(status, message) {
