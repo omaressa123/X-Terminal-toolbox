@@ -30,12 +30,14 @@ const labDescriptions = {
   lab5: "Histogram and thresholding",
   lab6: "Histogram and equalization",
   lab7: "Point intensity operations",
-  lab8: "Spatial image filters",
+  lab8: "Image repair and restoration",
   lab9: "Edge detection",
 };
 
 const state = {
   imageId: null,
+  originalImageId: null,
+  resultImageId: null,
   imageInfo: null,
   imageBlobUrl: null,
   processedBlobUrl: null,
@@ -47,6 +49,8 @@ const state = {
   processing: false,
   zoom: 1,
   lastExecution: null,
+  comparisonMetrics: null,
+  comparisonError: null,
   theme: localStorage.getItem("theme") || "dark",
 };
 
@@ -399,6 +403,7 @@ async function handleFile(file) {
     const info = await api.uploadImage(file);
     if (state.imageBlobUrl) URL.revokeObjectURL(state.imageBlobUrl);
     state.imageId = info.image_id;
+    state.originalImageId = info.image_id;
     state.imageInfo = info;
     state.imageBlobUrl = URL.createObjectURL(file);
 
@@ -426,7 +431,10 @@ function clearProcessedResult() {
   state.processedBlobUrl = null;
   state.processedFileName = null;
   state.processedOperation = null;
+  state.resultImageId = null;
   state.lastExecution = null;
+  state.comparisonMetrics = null;
+  state.comparisonError = null;
   comparisonLayer.hidden = true;
   $("#processedEmpty").hidden = false;
   $("#compareControl").hidden = true;
@@ -441,6 +449,7 @@ function clearImage() {
   if (state.imageBlobUrl) URL.revokeObjectURL(state.imageBlobUrl);
   state.imageBlobUrl = null;
   state.imageId = null;
+  state.originalImageId = null;
   state.imageInfo = null;
   imgOriginal.removeAttribute("src");
   originalFrame.classList.remove("has-image");
@@ -479,12 +488,17 @@ async function executeOperation() {
   try {
     const result = await api.processImage(state.imageId, selectedLab, selectedOperation, params);
     const durationMs = Math.round(performance.now() - startedAt);
-    if (result.resultImageId) state.imageId = result.resultImageId;
+    state.resultImageId = result.resultImageId || null;
+    if (result.resultImageId) {
+      state.imageId = result.resultImageId;
+    }
     if (state.processedBlobUrl) URL.revokeObjectURL(state.processedBlobUrl);
     state.processedBlobUrl = result.url;
     state.processedFileName = state.imageInfo?.filename || "image";
     state.processedOperation = { labId: selectedLab, operationId: selectedOperation, name: operation.name };
     state.lastExecution = { durationMs, sizeBytes: result.blob.size, contentType: result.blob.type, metadata: result.metadata };
+    state.comparisonMetrics = null;
+    state.comparisonError = null;
 
     imgProcessed.src = result.url;
     compareOriginal.src = state.imageBlobUrl;
@@ -501,6 +515,18 @@ async function executeOperation() {
     setExecutionStatus("success", `${operation.name} completed in ${durationMs} ms.`);
     renderStatsGrid(state.lastExecution);
     writeLog("SUCCESS", `${operation.name} completed in ${durationMs} ms. Output: ${formatBytes(result.blob.size)}.`);
+    try {
+      if (!state.originalImageId || !state.resultImageId) {
+        throw new Error("The source or result image ID is unavailable.");
+      }
+      state.comparisonMetrics = await api.compareImages(state.originalImageId, state.resultImageId);
+      renderStatsGrid(state.lastExecution);
+      writeLog("SUCCESS", "Source and result comparison metrics loaded.");
+    } catch (error) {
+      state.comparisonError = error.message;
+      renderStatsGrid(state.lastExecution);
+      writeLog("ERROR", `Image comparison failed: ${error.message}`);
+    }
     showToast("Processing completed successfully.", "success");
   } catch (error) {
     console.error(error);
@@ -587,6 +613,18 @@ function renderStatsGrid(execution) {
   appendInfoItem(statsGrid, "Result size", `${execution.sizeBytes} bytes`);
   appendInfoItem(statsGrid, "Content type", execution.contentType || "Not provided");
   appendInfoItem(statsGrid, "Operation", `${state.processedOperation.labId}/${state.processedOperation.operationId}`);
+
+  if (state.comparisonMetrics?.dimensions_match && state.comparisonMetrics.metrics) {
+    const { mse, rmse, psnr, identical } = state.comparisonMetrics.metrics;
+    appendInfoItem(statsGrid, "Comparison", "Source vs result");
+    appendInfoItem(statsGrid, "MSE", Number(mse).toFixed(2));
+    appendInfoItem(statsGrid, "RMSE", Number(rmse).toFixed(2));
+    appendInfoItem(statsGrid, "PSNR", identical ? "∞ (identical)" : `${Number(psnr).toFixed(2)} dB`);
+  } else if (state.comparisonMetrics) {
+    appendInfoItem(statsGrid, "Comparison", "Dimensions differ; metrics unavailable");
+  } else if (state.comparisonError) {
+    appendInfoItem(statsGrid, "Comparison", `Unavailable: ${state.comparisonError}`);
+  }
 
   const metadata = execution.metadata["x-metadata"];
   if (metadata) {

@@ -57,4 +57,19 @@ export const api = {
     if (!res.ok) throw new Error("Failed to get image info");
     return res.json();
   },
+
+  async compareImages(sourceImageId, resultImageId) {
+    const form = new FormData();
+    form.append("source_image_id", sourceImageId);
+    form.append("result_image_id", resultImageId);
+    const res = await fetch(`${BASE}/api/compare`, {
+      method: "POST",
+      body: form,
+    });
+    if (!res.ok) {
+      const text = await res.text().catch(() => "");
+      throw new Error(text || `Comparison failed (${res.status})`);
+    }
+    return res.json();
+  },
 };

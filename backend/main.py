@@ -169,6 +169,39 @@ def apply_denoise(image, h=10.0, h_color=10.0):
     return cv_to_pil(out)
 
 
+def apply_deblur(image, blur_sigma=2.0, regularization=0.01):
+    try:
+        blur_sigma = float(blur_sigma)
+        regularization = float(regularization)
+    except (TypeError, ValueError) as error:
+        raise HTTPException(status_code=400, detail="Blur parameters must be numbers") from error
+    if not math.isfinite(blur_sigma) or blur_sigma <= 0 or blur_sigma > 20:
+        raise HTTPException(status_code=400, detail="Blur sigma must be greater than zero and at most 20")
+    if not math.isfinite(regularization) or regularization <= 0 or regularization > 1:
+        raise HTTPException(status_code=400, detail="Regularization must be greater than zero and at most 1")
+
+    pixels = np.asarray(image.convert("RGB"), dtype=np.float64)
+    padding = max(1, math.ceil(3 * blur_sigma))
+    padded = np.pad(
+        pixels,
+        ((padding, padding), (padding, padding), (0, 0)),
+        mode="reflect",
+    )
+    height, width = padded.shape[:2]
+    y = np.arange(height, dtype=np.float64) - height // 2
+    x = np.arange(width, dtype=np.float64) - width // 2
+    xx, yy = np.meshgrid(x, y)
+    point_spread = np.exp(-(xx ** 2 + yy ** 2) / (2 * blur_sigma ** 2))
+    point_spread /= point_spread.sum()
+
+    transfer = np.fft.fft2(np.fft.ifftshift(point_spread))
+    inverse = np.conj(transfer) / (np.abs(transfer) ** 2 + regularization)
+    frequency_image = np.fft.fft2(padded, axes=(0, 1))
+    restored = np.fft.ifft2(frequency_image * inverse[:, :, None], axes=(0, 1)).real
+    restored = restored[padding:padding + image.height, padding:padding + image.width]
+    return Image.fromarray(np.clip(restored, 0, 255).astype(np.uint8))
+
+
 def apply_smoothing(image, kernel_size=5):
     """Apply smoothing filter using averaging."""
     cv = pil_to_cv(image)
@@ -507,6 +540,19 @@ LABS = {
             ]},
         },
     },
+    "lab8": {
+        "title": "Image Restoration",
+        "operations": {
+            "restore_denoise": {"name": "Denoise (NLM)", "parameters": [
+                {"id": "h", "label": "Luma strength", "type": "number", "default": 10.0, "min": 1.0, "max": 50.0, "step": 1.0},
+                {"id": "h_color", "label": "Color strength", "type": "number", "default": 10.0, "min": 1.0, "max": 50.0, "step": 1.0}
+            ]},
+            "deblur": {"name": "Deblur (Wiener)", "parameters": [
+                {"id": "blur_sigma", "label": "Blur radius", "type": "number", "default": 2.0, "min": 0.1, "max": 20.0, "step": 0.1},
+                {"id": "regularization", "label": "Regularization", "type": "number", "default": 0.01, "min": 0.001, "max": 1.0, "step": 0.001}
+            ]},
+        },
+    },
 }
 
 
@@ -527,6 +573,8 @@ def _process_image(image, operation_id, params):
         "median": lambda img, p: apply_median(img, p.get("size", 3)),
         "bilateral": lambda img, p: apply_bilateral(img, p.get("diameter", 9), p.get("sigma_color", 75.0), p.get("sigma_space", 75.0)),
         "denoise": lambda img, p: apply_denoise(img, p.get("h", 10.0), p.get("h_color", 10.0)),
+        "restore_denoise": lambda img, p: apply_denoise(img, p.get("h", 10.0), p.get("h_color", 10.0)),
+        "deblur": lambda img, p: apply_deblur(img, p.get("blur_sigma", 2.0), p.get("regularization", 0.01)),
         "smoothing": lambda img, p: apply_smoothing(img, p.get("kernel_size", 5)),
         "emboss": lambda img, p: apply_emboss(img),
         "canny": lambda img, p: apply_canny(img, p.get("threshold1", 100), p.get("threshold2", 200)),
@@ -600,6 +648,33 @@ async def api_image_info(image_id: str):
         "channels": 1 if arr.ndim == 2 else arr.shape[2],
         "dtype": str(arr.dtype),
         "total_pixels": image.width * image.height,
+    }
+
+
+@app.post("/api/compare")
+async def api_compare(source_image_id: str = Form(...), result_image_id: str = Form(...)):
+    source, _ = _get_image(source_image_id)
+    result, _ = _get_image(result_image_id)
+    dimensions_match = source.size == result.size
+    metrics = None
+
+    if dimensions_match:
+        source_pixels = np.asarray(source, dtype=np.float64)
+        result_pixels = np.asarray(result, dtype=np.float64)
+        error = mse(source_pixels, result_pixels)
+        identical = bool(error == 0)
+        metrics = {
+            "mse": error,
+            "rmse": math.sqrt(error),
+            "psnr": None if identical else 10 * math.log10((255.0 ** 2) / error),
+            "identical": identical,
+        }
+
+    return {
+        "source": {"image_id": source_image_id, "width": source.width, "height": source.height},
+        "result": {"image_id": result_image_id, "width": result.width, "height": result.height},
+        "dimensions_match": dimensions_match,
+        "metrics": metrics,
     }
 
 

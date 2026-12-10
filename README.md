@@ -30,7 +30,9 @@ Processed images are stored as the active image, allowing multiple operations to
 - Web-based image upload and drag-and-drop support
 - Side-by-side original and processed image previews
 - Interactive source/result comparison slider
-- 29 configurable image-processing operations
+- MSE, RMSE, and PSNR metrics for source/result comparisons
+- NLM denoising and Wiener deblurring restoration tools
+- 31 configurable image-processing operations
 - Sequential processing with active result images
 - Dynamic operation parameter controls
 - Image metadata and execution statistics
@@ -219,6 +221,13 @@ python backend/main.py
 |---|---|
 | Region Inpainting | Region bounds, radius, and method |
 
+### 08 — Image Restoration
+
+| Operation | Adjustable Parameters |
+|---|---|
+| Denoise (NLM) | Luma and color strength |
+| Deblur (Wiener) | Blur radius and regularization |
+
 ---
 
 ## REST API
@@ -229,6 +238,7 @@ python backend/main.py
 | `GET` | `/api/labs` | List operation categories and parameters |
 | `POST` | `/api/upload` | Upload an image |
 | `GET` | `/api/image/{image_id}` | Retrieve uploaded image metadata |
+| `POST` | `/api/compare` | Compare two stored images and return image-quality metrics |
 | `POST` | `/api/process/{lab_id}/{operation_id}` | Apply an operation |
 
 ### Upload Example
@@ -245,6 +255,16 @@ curl -F "image_id=<IMAGE_ID>" \
      http://localhost:8000/api/process/lab1/brightness \
      --output processed.png
 ```
+
+### Compare Example
+
+```bash
+curl -F "source_image_id=<SOURCE_IMAGE_ID>" \
+     -F "result_image_id=<RESULT_IMAGE_ID>" \
+     http://localhost:8000/api/compare
+```
+
+Comparison metrics are returned only when both images have the same dimensions. The response includes MSE, RMSE, and PSNR; PSNR is `null` for identical images and the `identical` flag is `true`.
 
 ---
 
