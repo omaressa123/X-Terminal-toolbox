@@ -32,7 +32,7 @@ Processed images are stored as the active image, allowing multiple operations to
 - Interactive source/result comparison slider
 - MSE, RMSE, and PSNR metrics for source/result comparisons
 - NLM denoising and Wiener deblurring restoration tools
-- 49 configurable image-processing operations
+- 55 configurable image-processing operations
 - Sequential processing with active result images
 - Dynamic operation parameter controls
 - Image metadata and execution statistics
@@ -170,6 +170,11 @@ python backend/main.py
 | Gamma | Gamma value |
 | CLAHE | Clip limit and tile grid size |
 | Histogram Equalization | None |
+| Logarithmic Transformation | Log factor (c) |
+| Dynamic Range Stretch | None |
+| Bit Plane Slicing | Bit plane (0 = LSB … 7 = MSB) |
+| Gray Level Slicing | Lower/upper intensity, with/without background |
+| Histogram | None (returns the grayscale histogram chart) |
 
 ### 02 — Detail & Noise
 
@@ -206,6 +211,7 @@ python backend/main.py
 | Rotate | Clockwise angle |
 | Crop | Left, top, right, and bottom bounds |
 | 2×2 Collage | None |
+| Affine Transformation | Translate X/Y, scale, shear X/Y, rotation angle (counter-clockwise) |
 
 ### 05 — Drawing & Text
 

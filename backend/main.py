@@ -117,6 +117,85 @@ def apply_gamma(image, gamma=1.0):
     return image.point(lut * 3)
 
 
+def apply_log(image, c=1.0):
+    """Logarithmic transformation: s = c * log(1 + r), scaled so r=255 maps to 255 when c=1."""
+    try:
+        c = float(c)
+    except (TypeError, ValueError) as error:
+        raise HTTPException(status_code=400, detail="Log factor must be a number") from error
+    if not math.isfinite(c) or c <= 0:
+        raise HTTPException(status_code=400, detail="Log factor must be greater than zero")
+    arr = np.asarray(image.convert("RGB"), dtype=np.float64)
+    lut = np.log1p(np.arange(256, dtype=np.float64)) * c * (255.0 / math.log(256.0))
+    out = np.clip(np.rint(lut[arr.astype(np.uint8)]), 0, 255).astype(np.uint8)
+    return Image.fromarray(out)
+
+
+def apply_dynamic_range(image):
+    """Contrast stretching: extract each channel's min/max and stretch it to 0-255."""
+    arr = np.asarray(image.convert("RGB"), dtype=np.float64)
+    out = np.zeros_like(arr)
+    for channel in range(3):
+        values = arr[:, :, channel]
+        low, high = float(values.min()), float(values.max())
+        if high > low:
+            out[:, :, channel] = (values - low) * (255.0 / (high - low))
+    return Image.fromarray(np.clip(np.rint(out), 0, 255).astype(np.uint8))
+
+
+def apply_bit_plane(image, bit_plane=7):
+    """Isolate one bit plane (0=LSB .. 7=MSB); set bits render as 255, clear bits as 0."""
+    try:
+        numeric = float(bit_plane)
+    except (TypeError, ValueError) as error:
+        raise HTTPException(status_code=400, detail="Bit plane must be an integer between 0 and 7") from error
+    if isinstance(bit_plane, bool) or not numeric.is_integer() or not 0 <= numeric <= 7:
+        raise HTTPException(status_code=400, detail="Bit plane must be an integer between 0 and 7")
+    arr = np.asarray(image.convert("L"), dtype=np.uint8)
+    plane = ((arr >> int(numeric)) & 1) * 255
+    return Image.fromarray(plane.astype(np.uint8), mode="L").convert("RGB")
+
+
+def apply_gray_level_slicing(image, lower=100, upper=200, mode="with_background"):
+    """Highlight intensities in [lower, upper]: with_background -> outside=0, inside=255;
+    without_background -> outside unchanged, inside=255. Applied per RGB channel."""
+    try:
+        lower, upper = int(lower), int(upper)
+    except (TypeError, ValueError) as error:
+        raise HTTPException(status_code=400, detail="Gray-level bounds must be integers") from error
+    if mode not in ("with_background", "without_background"):
+        raise HTTPException(status_code=400, detail="Mode must be 'with_background' or 'without_background'")
+    if not 0 <= lower <= upper <= 255:
+        raise HTTPException(status_code=400, detail="Gray-level bounds must satisfy 0 <= lower <= upper <= 255")
+    arr = np.asarray(image.convert("RGB"))
+    inside = (arr >= lower) & (arr <= upper)
+    if mode == "with_background":
+        out = np.where(inside, 255, 0).astype(np.uint8)
+    else:
+        out = arr.copy()
+        out[inside] = 255
+    return Image.fromarray(out)
+
+
+def apply_histogram(image):
+    """Render the grayscale histogram of the image as a 512x220 chart image."""
+    counts = np.bincount(np.asarray(image.convert("L")).reshape(-1), minlength=256)
+    width, height = 512, 220
+    chart = Image.new("RGB", (width, height), (8, 18, 19))
+    draw = ImageDraw.Draw(chart)
+    left, top, right, bottom = 28, 12, width - 12, height - 25
+    draw.line((left, bottom, right, bottom), fill=(0, 255, 136), width=1)
+    max_count = max(1, int(counts.max()))
+    for value, count in enumerate(counts):
+        if not count:
+            continue
+        x0 = left + round(value * (right - left) / 256)
+        x1 = left + round((value + 1) * (right - left) / 256)
+        y = bottom - round(int(count) * (bottom - top) / max_count)
+        draw.rectangle((x0, y, max(x0, x1 - 1), bottom), fill=(0, 255, 136))
+    return chart
+
+
 def apply_clahe(image, clip_limit=2.0, tile_size=8):
     cv = pil_to_cv(image)
     lab = cv2.cvtColor(cv, cv2.COLOR_BGR2LAB)
@@ -278,6 +357,35 @@ def apply_crop(image, left=0, top=0, right=0, bottom=0):
     if right <= left or bottom <= top or right > w or bottom > h:
         raise HTTPException(status_code=400, detail="Invalid crop bounds")
     return image.crop((left, top, right, bottom))
+
+
+def apply_affine(image, translate_x=0, translate_y=0, scale=1.0, shear_x=0.0, shear_y=0.0, angle=0.0):
+    """General affine transform about the image centre (cv2.warpAffine), canvas size unchanged.
+
+    Combines rotation (angle, degrees counter-clockwise), uniform scale, shear, and
+    translation (pixels; +x right, +y down). Regions mapped outside the frame are 0.
+    """
+    try:
+        translate_x, translate_y = float(translate_x), float(translate_y)
+        scale, shear_x, shear_y, angle = float(scale), float(shear_x), float(shear_y), float(angle)
+    except (TypeError, ValueError) as error:
+        raise HTTPException(status_code=400, detail="Affine parameters must be numbers") from error
+    values = (translate_x, translate_y, scale, shear_x, shear_y, angle)
+    if not all(math.isfinite(v) for v in values):
+        raise HTTPException(status_code=400, detail="Affine parameters must be finite")
+    if scale <= 0:
+        raise HTTPException(status_code=400, detail="Affine scale must be greater than zero")
+
+    radians = math.radians(angle)
+    rotation = np.array([[math.cos(radians), -math.sin(radians)], [math.sin(radians), math.cos(radians)]])
+    shear = np.array([[1.0, shear_x], [shear_y, 1.0]])
+    linear = rotation @ shear * scale
+    center = np.array([(image.width - 1) / 2.0, (image.height - 1) / 2.0])
+    offset = center - linear @ center + np.array([translate_x, translate_y])
+    matrix = np.hstack([linear, offset.reshape(2, 1)]).astype(np.float64)
+    cv = pil_to_cv(image)
+    out = cv2.warpAffine(cv, matrix, (image.width, image.height), flags=cv2.INTER_LINEAR, borderValue=(0, 0, 0))
+    return cv_to_pil(out)
 
 
 def create_collage(image):
@@ -458,6 +566,19 @@ LABS = {
                 {"id": "tile_size", "label": "Tile grid size", "type": "number", "default": 8, "min": 2, "max": 64, "step": 1}
             ]},
             "histogram_equalization": {"name": "Histogram Equalization", "parameters": []},
+            "log_transform": {"name": "Logarithmic Transformation", "parameters": [
+                {"id": "c", "label": "Log factor (c)", "type": "number", "default": 1.0, "min": 0.1, "max": 5.0, "step": 0.1}
+            ]},
+            "dynamic_range": {"name": "Dynamic Range Stretch", "parameters": []},
+            "bit_plane_slicing": {"name": "Bit Plane Slicing", "parameters": [
+                {"id": "bit_plane", "label": "Bit plane (0=LSB, 7=MSB)", "type": "number", "default": 7, "min": 0, "max": 7, "step": 1}
+            ]},
+            "gray_level_slicing": {"name": "Gray Level Slicing", "parameters": [
+                {"id": "lower", "label": "Lower intensity", "type": "number", "default": 100, "min": 0, "max": 255, "step": 1},
+                {"id": "upper", "label": "Upper intensity", "type": "number", "default": 200, "min": 0, "max": 255, "step": 1},
+                {"id": "mode", "label": "Slicing mode", "type": "select", "default": "with_background", "options": ["with_background", "without_background"]}
+            ]},
+            "histogram_display": {"name": "Histogram", "parameters": []},
         },
     },
     "lab2": {
@@ -534,6 +655,14 @@ LABS = {
                 {"id": "bottom", "label": "Bottom", "type": "number", "default": 0, "min": 0, "max": 100000, "step": 1}
             ]},
             "collage": {"name": "2x2 Collage", "parameters": []},
+            "affine_transform": {"name": "Affine Transformation", "parameters": [
+                {"id": "translate_x", "label": "Translate X (px, +right)", "type": "number", "default": 0, "min": -100000, "max": 100000, "step": 1},
+                {"id": "translate_y", "label": "Translate Y (px, +down)", "type": "number", "default": 0, "min": -100000, "max": 100000, "step": 1},
+                {"id": "scale", "label": "Scale factor", "type": "number", "default": 1.0, "min": 0.1, "max": 5.0, "step": 0.1},
+                {"id": "shear_x", "label": "Shear X", "type": "number", "default": 0.0, "min": -2.0, "max": 2.0, "step": 0.05},
+                {"id": "shear_y", "label": "Shear Y", "type": "number", "default": 0.0, "min": -2.0, "max": 2.0, "step": 0.05},
+                {"id": "angle", "label": "Rotation angle (degrees, counter-clockwise)", "type": "number", "default": 0, "min": -360, "max": 360, "step": 1}
+            ]},
         },
     },
     "lab5": {
@@ -696,6 +825,11 @@ def _process_image(image, operation_id, params):
         "gamma": lambda img, p: apply_gamma(img, p.get("gamma", 1.0)),
         "clahe": lambda img, p: apply_clahe(img, p.get("clip_limit", 2.0), p.get("tile_size", 8)),
         "histogram_equalization": lambda img, p: apply_hist_eq(img),
+        "log_transform": lambda img, p: apply_log(img, p.get("c", 1.0)),
+        "dynamic_range": lambda img, p: apply_dynamic_range(img),
+        "bit_plane_slicing": lambda img, p: apply_bit_plane(img, p.get("bit_plane", 7)),
+        "gray_level_slicing": lambda img, p: apply_gray_level_slicing(img, p.get("lower", 100), p.get("upper", 200), p.get("mode", "with_background")),
+        "histogram_display": lambda img, p: apply_histogram(img),
         "sharpen": lambda img, p: apply_sharpen(img),
         "unsharp": lambda img, p: apply_unsharp(img, p.get("radius", 2.0), p.get("percent", 150), p.get("threshold", 3)),
         "gaussian": lambda img, p: apply_gaussian(img, p.get("radius", 2.0)),
@@ -713,6 +847,7 @@ def _process_image(image, operation_id, params):
         "rotate": lambda img, p: apply_rotate(img, p.get("degrees", 90)),
         "crop": lambda img, p: apply_crop(img, p.get("left", 0), p.get("top", 0), p.get("right", 0), p.get("bottom", 0)),
         "collage": lambda img, p: create_collage(img),
+        "affine_transform": lambda img, p: apply_affine(img, p.get("translate_x", 0), p.get("translate_y", 0), p.get("scale", 1.0), p.get("shear_x", 0.0), p.get("shear_y", 0.0), p.get("angle", 0.0)),
         "add_text": lambda img, p: add_text(img, p.get("text", "Text"), p.get("x", 10), p.get("y", 10), p.get("font_size", 48)),
         "draw_black": lambda img, p: draw_black(img, p.get("left", 0), p.get("top", 0), p.get("right", 10), p.get("bottom", 10)),
         "salt_pepper": lambda img, p: apply_salt_pepper(img, p.get("amount", 10)),

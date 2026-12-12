@@ -7,7 +7,19 @@ from fastapi import HTTPException
 from PIL import Image
 
 from backend.advanced_image_ops import LAPLACIAN_3X3, SOBEL_KERNELS, process_advanced
-from backend.main import _decode_upload, _store_image, api_compare, api_process, apply_deblur
+from backend.main import (
+    _decode_upload,
+    _store_image,
+    api_compare,
+    api_process,
+    apply_affine,
+    apply_bit_plane,
+    apply_deblur,
+    apply_dynamic_range,
+    apply_gray_level_slicing,
+    apply_histogram,
+    apply_log,
+)
 
 
 class ImageFeatureTests(unittest.TestCase):
@@ -175,6 +187,69 @@ class ImageFeatureTests(unittest.TestCase):
         self.assertGreater(metrics["rmse"], 0)
         self.assertIsNotNone(metrics["psnr_db"])
         self.assertEqual(len(visuals), 3)
+
+    def test_log_transform_is_monotonic_and_validates_factor(self):
+        pixels = np.array([[[0, 0, 0], [1, 1, 1], [15, 15, 15], [255, 255, 255]]], dtype=np.uint8)
+        output = np.asarray(apply_log(Image.fromarray(pixels), c=1.0))[0, :, 0]
+        self.assertEqual(int(output[0]), 0)
+        self.assertEqual(int(output[-1]), 255)
+        self.assertTrue(all(a < b for a, b in zip(output, output[1:])))
+        with self.assertRaises(HTTPException):
+            apply_log(Image.fromarray(pixels), c=0)
+
+    def test_dynamic_range_stretches_each_channel_to_full_range(self):
+        pixels = np.array([[[100, 50, 0], [200, 50, 255]]], dtype=np.uint8)
+        output = np.asarray(apply_dynamic_range(Image.fromarray(pixels)))
+        # Channel 0: 100..200 -> 0..255; constant channel 1 -> 0; channel 2 already full range.
+        self.assertEqual(output[0, 0].tolist(), [0, 0, 0])
+        self.assertEqual(output[0, 1].tolist(), [255, 0, 255])
+
+    def test_bit_plane_slicing_selects_requested_bit(self):
+        # 10 = 0b1010: bit 1 set, bit 0 clear; 13 = 0b1101: bit 0 set.
+        image = Image.fromarray(np.array([[10, 13]], dtype=np.uint8))
+        self.assertEqual(np.asarray(apply_bit_plane(image, bit_plane=1))[0, :, 0].tolist(), [255, 0])
+        self.assertEqual(np.asarray(apply_bit_plane(image, bit_plane=0))[0, :, 0].tolist(), [0, 255])
+        with self.assertRaises(HTTPException):
+            apply_bit_plane(image, bit_plane=8)
+
+    def test_gray_level_slicing_supports_both_modes_and_validates_bounds(self):
+        image = Image.fromarray(np.array([[[50, 50, 50], [150, 150, 150], [220, 220, 220]]], dtype=np.uint8))
+        with_bg = np.asarray(apply_gray_level_slicing(image, 100, 200, "with_background"))
+        self.assertEqual(with_bg[0, :, 0].tolist(), [0, 255, 0])
+        without_bg = np.asarray(apply_gray_level_slicing(image, 100, 200, "without_background"))
+        self.assertEqual(without_bg[0, :, 0].tolist(), [50, 255, 220])
+        with self.assertRaises(HTTPException):
+            apply_gray_level_slicing(image, 200, 100)
+
+    def test_histogram_display_returns_fixed_size_chart(self):
+        chart = apply_histogram(Image.new("RGB", (8, 8), (128, 128, 128)))
+        self.assertEqual(chart.size, (512, 220))
+        self.assertEqual(chart.mode, "RGB")
+
+    def test_affine_translation_shifts_image_and_validates_scale(self):
+        pixels = np.zeros((8, 8, 3), dtype=np.uint8)
+        pixels[4, 2] = (255, 255, 255)
+        shifted = np.asarray(apply_affine(Image.fromarray(pixels), translate_x=3))
+        self.assertEqual(int(shifted[4, 5, 0]), 255)
+        self.assertEqual(int(shifted[4, 2, 0]), 0)
+        same = np.asarray(apply_affine(Image.fromarray(pixels)))
+        self.assertTrue(np.array_equal(same, pixels))
+        with self.assertRaises(HTTPException):
+            apply_affine(Image.fromarray(pixels), scale=0)
+
+    def test_new_operations_are_reachable_through_api(self):
+        image_id = _store_image(Image.new("RGB", (4, 4), (150, 150, 150)), "sample.png")
+        for lab_id, operation_id in (
+            ("lab1", "log_transform"),
+            ("lab1", "bit_plane_slicing"),
+            ("lab1", "gray_level_slicing"),
+            ("lab1", "dynamic_range"),
+            ("lab1", "histogram_display"),
+            ("lab4", "affine_transform"),
+        ):
+            response = asyncio.run(api_process(lab_id, operation_id, image_id=image_id, params="{}"))
+            self.assertEqual(response.status_code, 200)
+            self.assertIn("x-image-id", response.headers)
 
     def test_advanced_api_analysis_and_invalid_upload(self):
         image_id = _store_image(Image.new("L", (4, 4), 90), "sample.png")
