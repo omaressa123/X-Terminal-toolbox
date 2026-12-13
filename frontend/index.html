@@ -5,6 +5,15 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="theme-color" content="#03090b" />
   <title>X-TERMINAL | Image Processing Lab</title>
+  <script>
+    try {
+      const themes = ["dark", "light", "midnight", "amber", "dracula", "nord"];
+      const saved = localStorage.getItem("theme");
+      document.documentElement.dataset.theme = themes.includes(saved) ? saved : "dark";
+    } catch (error) {
+      document.documentElement.dataset.theme = "dark";
+    }
+  </script>
   <link rel="stylesheet" href="css/style.css" />
 </head>
 <body>
@@ -28,9 +37,19 @@
         <button class="icon-button" id="sidebarToggle" type="button" aria-label="Toggle sidebar" title="Toggle sidebar">☷</button>
         <button class="header-button" id="aboutBtn" type="button"><span aria-hidden="true">ⓘ</span> About</button>
         <button class="header-button" id="helpBtn" type="button"><span aria-hidden="true">?</span> Help</button>
-        <button class="theme-button" id="themeToggle" type="button" aria-label="Switch to light theme" title="Switch theme">
-          <span aria-hidden="true">◐</span><span class="theme-label">LIGHT</span>
-        </button>
+        <div class="theme-picker">
+          <button class="theme-button" id="themeToggle" type="button" aria-haspopup="menu" aria-expanded="false" aria-label="Select theme" title="Select theme">
+            <span aria-hidden="true">◐</span><span class="theme-label">DARK</span><span class="theme-chevron" aria-hidden="true">⌄</span>
+          </button>
+          <div class="theme-menu" id="themeMenu" role="menu" aria-label="Themes" hidden>
+            <button class="theme-option" type="button" role="menuitemradio" aria-checked="true" data-theme-name="dark"><span class="theme-swatch" style="--swatch:#00ff88" aria-hidden="true"></span>Dark<span class="theme-check" aria-hidden="true">✓</span></button>
+            <button class="theme-option" type="button" role="menuitemradio" aria-checked="false" data-theme-name="light"><span class="theme-swatch" style="--swatch:#9fd8c0" aria-hidden="true"></span>Light<span class="theme-check" aria-hidden="true">✓</span></button>
+            <button class="theme-option" type="button" role="menuitemradio" aria-checked="false" data-theme-name="midnight"><span class="theme-swatch" style="--swatch:#38bdf8" aria-hidden="true"></span>Midnight<span class="theme-check" aria-hidden="true">✓</span></button>
+            <button class="theme-option" type="button" role="menuitemradio" aria-checked="false" data-theme-name="amber"><span class="theme-swatch" style="--swatch:#ffb224" aria-hidden="true"></span>Amber<span class="theme-check" aria-hidden="true">✓</span></button>
+            <button class="theme-option" type="button" role="menuitemradio" aria-checked="false" data-theme-name="dracula"><span class="theme-swatch" style="--swatch:#bd93f9" aria-hidden="true"></span>Dracula<span class="theme-check" aria-hidden="true">✓</span></button>
+            <button class="theme-option" type="button" role="menuitemradio" aria-checked="false" data-theme-name="nord"><span class="theme-swatch" style="--swatch:#5e81ac" aria-hidden="true"></span>Nord<span class="theme-check" aria-hidden="true">✓</span></button>
+          </div>
+        </div>
       </div>
     </header>
 

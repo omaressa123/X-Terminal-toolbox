@@ -37,7 +37,7 @@ Processed images are stored as the active image, allowing multiple operations to
 - Dynamic operation parameter controls
 - Image metadata and execution statistics
 - PNG result download
-- Light and dark interface themes
+- Six interface themes (Dark, Light, Midnight, Amber, Dracula, Nord) via header dropdown, persisted in `localStorage`
 - Optional desktop interface built with Tkinter
 
 ---

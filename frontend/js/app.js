@@ -38,6 +38,25 @@ const labDescriptions = {
   lab13: "Encoding and reconstruction",
 };
 
+const THEMES = ["dark", "light", "midnight", "amber", "dracula", "nord"];
+const THEME_META_COLORS = {
+  dark: "#03090b",
+  light: "#dce8e4",
+  midnight: "#040812",
+  amber: "#0d0803",
+  dracula: "#12081f",
+  nord: "#d8dee9",
+};
+
+function savedTheme() {
+  try {
+    const saved = localStorage.getItem("theme");
+    return THEMES.includes(saved) ? saved : "dark";
+  } catch {
+    return "dark";
+  }
+}
+
 const state = {
   imageId: null,
   originalImageId: null,
@@ -56,7 +75,7 @@ const state = {
   comparisonMetrics: null,
   comparisonError: null,
   visualizationUrls: [],
-  theme: localStorage.getItem("theme") || "dark",
+  theme: savedTheme(),
 };
 
 function init() {
@@ -83,7 +102,16 @@ function init() {
   $("#downloadBtn").addEventListener("click", downloadProcessed);
   $("#fullscreenBtn").addEventListener("click", toggleFullscreen);
 
-  $("#themeToggle").addEventListener("click", toggleTheme);
+  $("#themeToggle").addEventListener("click", toggleThemeMenu);
+  $$(".theme-option").forEach((option) => {
+    option.addEventListener("click", () => selectTheme(option.dataset.themeName));
+  });
+  document.addEventListener("click", (event) => {
+    if (!event.target.closest(".theme-picker")) closeThemeMenu();
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") closeThemeMenu();
+  });
   $("#aboutBtn").addEventListener("click", () => openInfoDialog(
     "ABOUT THE WORKSTATION",
     "X-TERMINAL",
@@ -805,9 +833,13 @@ async function toggleFullscreen() {
 
 function applyTheme() {
   document.documentElement.dataset.theme = state.theme;
-  const nextTheme = state.theme === "dark" ? "light" : "dark";
-  $("#themeToggle").setAttribute("aria-label", `Switch to ${nextTheme} theme`);
-  $(".theme-label").textContent = nextTheme.toUpperCase();
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.content = THEME_META_COLORS[state.theme] || THEME_META_COLORS.dark;
+  $("#themeToggle").setAttribute("aria-label", `Theme: ${state.theme}. Select theme`);
+  $(".theme-label").textContent = state.theme.toUpperCase();
+  $$(".theme-option").forEach((option) => {
+    option.setAttribute("aria-checked", String(option.dataset.themeName === state.theme));
+  });
   try {
     localStorage.setItem("theme", state.theme);
   } catch (error) {
@@ -815,10 +847,29 @@ function applyTheme() {
   }
 }
 
-function toggleTheme() {
-  state.theme = state.theme === "dark" ? "light" : "dark";
+function toggleThemeMenu() {
+  const menu = $("#themeMenu");
+  const open = menu.hidden;
+  menu.hidden = !open;
+  $("#themeToggle").setAttribute("aria-expanded", String(open));
+  if (open) $(`.theme-option[data-theme-name="${state.theme}"]`)?.focus();
+}
+
+function closeThemeMenu() {
+  const menu = $("#themeMenu");
+  if (!menu || menu.hidden) return;
+  menu.hidden = true;
+  $("#themeToggle").setAttribute("aria-expanded", "false");
+}
+
+function selectTheme(theme) {
+  if (!THEMES.includes(theme)) return;
+  const changed = theme !== state.theme;
+  state.theme = theme;
   applyTheme();
-  writeLog("INFO", `Interface theme switched to ${state.theme}.`);
+  closeThemeMenu();
+  $("#themeToggle").focus();
+  if (changed) writeLog("INFO", `Interface theme switched to ${state.theme}.`);
 }
 
 function openInfoDialog(eyebrow, title, message) {
