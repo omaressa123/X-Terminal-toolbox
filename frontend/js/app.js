@@ -115,7 +115,7 @@ function init() {
   $("#aboutBtn").addEventListener("click", () => openInfoDialog(
     "ABOUT THE WORKSTATION",
     "X-TERMINAL",
-    "A browser-based image processing workstation. All listed labs and operation parameters are loaded from the connected FastAPI backend."
+    "A browser-based image processing workstation built by Omar Essa. All listed labs and operation parameters are loaded from the connected FastAPI backend."
   ));
   $("#helpBtn").addEventListener("click", () => openInfoDialog(
     "QUICK GUIDE",
