@@ -378,7 +378,19 @@ function getParameterHint(parameter) {
   return `Default ${parameter.default}${range.length ? ` · ${range.join(" · ")}` : ""}`;
 }
 
+function coordinateLimit(parameter) {
+  // Pixel-coordinate parameters are bounded by the loaded image, not the
+  // generic registry max (100000): cap inputs/sliders at the image size.
+  if (!state.imageInfo) return null;
+  if (["left", "right", "seed_x", "x"].includes(parameter.id)) return state.imageInfo.columns;
+  if (["top", "bottom", "seed_y", "y"].includes(parameter.id)) return state.imageInfo.rows;
+  return null;
+}
+
 function appendNumericParameter(group, parameter) {
+  const limit = coordinateLimit(parameter);
+  const max = limit ?? parameter.max;
+  const defaultValue = limit !== null && parameter.default > limit ? limit : parameter.default;
   const row = document.createElement("div");
   row.className = "param-number-row";
   const number = document.createElement("input");
@@ -386,20 +398,20 @@ function appendNumericParameter(group, parameter) {
   number.type = "number";
   number.id = `param-${parameter.id}`;
   number.dataset.param = parameter.id;
-  number.value = parameter.default ?? "";
+  number.value = defaultValue ?? "";
   if (parameter.min !== undefined) number.min = parameter.min;
-  if (parameter.max !== undefined) number.max = parameter.max;
+  if (max !== undefined) number.max = max;
   if (parameter.step !== undefined) number.step = parameter.step;
   row.appendChild(number);
 
-  if (parameter.min !== undefined && parameter.max !== undefined) {
+  if (parameter.min !== undefined && max !== undefined) {
     const range = document.createElement("input");
     range.className = "param-range";
     range.type = "range";
     range.min = parameter.min;
-    range.max = parameter.max;
+    range.max = max;
     range.step = parameter.step ?? 1;
-    range.value = parameter.default ?? parameter.min;
+    range.value = defaultValue ?? parameter.min;
     range.setAttribute("aria-label", `${parameter.label} slider`);
     range.addEventListener("input", () => { number.value = range.value; });
     number.addEventListener("input", () => {
@@ -449,6 +461,9 @@ async function handleFile(file) {
     $("#runBtn").disabled = !state.selectedOperation || state.processing;
     $("#executeOpBtn").disabled = !state.selectedOperation || state.processing;
     renderInfoGrid();
+    if (state.selectedLab && state.selectedOperation) {
+      renderParams(state.labs[state.selectedLab].operations[state.selectedOperation].parameters);
+    }
     setExecutionStatus("ready", "Image loaded. Select or run an operation.");
     writeLog("SUCCESS", `Image uploaded: ${info.filename} (${info.rows} × ${info.columns}, ${info.channels} channel(s)).`);
     showToast("Image uploaded successfully.", "success");

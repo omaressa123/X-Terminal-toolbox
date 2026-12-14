@@ -346,12 +346,6 @@ Comparison metrics are returned only when both images have the same dimensions. 
 
 ---
 
-## OCR
-
-OCR and text-recognition functionality are not included.
-
----
-
 ## License
 
 This project is provided for educational and image-processing demonstration purposes.

@@ -14,7 +14,9 @@ from backend.main import (
     api_process,
     apply_affine,
     apply_bit_plane,
+    apply_crop,
     apply_deblur,
+    draw_black,
     apply_dynamic_range,
     apply_gray_level_slicing,
     apply_histogram,
@@ -236,6 +238,47 @@ class ImageFeatureTests(unittest.TestCase):
         self.assertTrue(np.array_equal(same, pixels))
         with self.assertRaises(HTTPException):
             apply_affine(Image.fromarray(pixels), scale=0)
+
+    def test_crop_clamps_out_of_bounds_and_normalizes_reversed_corners(self):
+        image = Image.new("RGB", (100, 80), (200, 100, 50))
+        self.assertEqual(apply_crop(image, 0, 0, 200, 200).size, (100, 80))
+        self.assertEqual(apply_crop(image, 10, 10, 99999, 99999).size, (90, 70))
+        self.assertEqual(apply_crop(image, 50, 40, 10, 10).size, (40, 30))
+        # UI defaults / cleared fields: 0 or empty means the far edge.
+        self.assertEqual(apply_crop(image, 0, 0, 0, 0).size, (100, 80))
+        self.assertEqual(apply_crop(image, "", None, "", None).size, (100, 80))
+        with self.assertRaises(HTTPException) as error:
+            apply_crop(image, 200, 200, 300, 300)
+        self.assertEqual(error.exception.status_code, 400)
+        self.assertIn("100x80", error.exception.detail)
+        with self.assertRaises(HTTPException):
+            apply_crop(image, 50, 50, 50, 50)
+
+    def test_draw_black_clamps_normalizes_and_tolerates_empty_values(self):
+        image = Image.new("RGB", (20, 20), (255, 255, 255))
+        drawn = draw_black(image, 10, 10, 5, 5)  # reversed corners
+        self.assertEqual(drawn.getpixel((7, 7)), (0, 0, 0))
+        self.assertEqual(drawn.getpixel((5, 5)), (0, 0, 0))
+        filled = draw_black(image, 0, 0, 100000, 100000)
+        self.assertEqual(filled.getpixel((19, 19)), (0, 0, 0))
+        defaulted = draw_black(image, "", None, "", None)
+        self.assertEqual(defaulted.getpixel((0, 0)), (0, 0, 0))
+        self.assertEqual(defaulted.getpixel((15, 15)), (255, 255, 255))
+        outside = draw_black(image, 100, 100, 200, 200)
+        self.assertEqual(outside.getpixel((19, 19)), (255, 255, 255))
+
+    def test_crop_and_draw_black_are_reachable_with_sloppy_params(self):
+        image_id = _store_image(Image.new("RGB", (30, 20), (120, 120, 120)), "sample.png")
+        for lab_id, operation_id, params in (
+            ("lab4", "crop", {"left": 0, "top": 0, "right": 500, "bottom": 500}),
+            ("lab4", "crop", {"left": "", "top": "", "right": "", "bottom": ""}),
+            ("lab5", "draw_black", {"left": 25, "top": 15, "right": 5, "bottom": 5}),
+            ("lab5", "draw_black", {"left": "", "top": "", "right": "", "bottom": ""}),
+        ):
+            response = asyncio.run(api_process(
+                lab_id, operation_id, image_id=image_id, params=json.dumps(params),
+            ))
+            self.assertEqual(response.status_code, 200, (lab_id, operation_id, params))
 
     def test_new_operations_are_reachable_through_api(self):
         image_id = _store_image(Image.new("RGB", (4, 4), (150, 150, 150)), "sample.png")

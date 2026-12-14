@@ -79,6 +79,58 @@ def _odd_kernel(value, minimum=1):
     return value
 
 
+def _coerce_coordinate(value, default, name):
+    """Coerce a UI coordinate to int; missing/empty/None/non-finite fall back to ``default``."""
+    if value is None or value == "":
+        return int(default)
+    try:
+        numeric = float(value)
+    except (TypeError, ValueError) as error:
+        raise HTTPException(status_code=400, detail=f"{name} must be a number") from error
+    if not math.isfinite(numeric):
+        raise HTTPException(status_code=400, detail=f"{name} must be a finite number")
+    return int(numeric)
+
+
+def _clamp_box(image, left, top, right, bottom, *, right_is_exclusive=True,
+               right_default=0, bottom_default=0, zero_means_edge=True):
+    """Normalize a (left, top, right, bottom) box against the image bounds.
+
+    Missing/empty values fall back to their defaults; with ``zero_means_edge``
+    (crop/inpaint) a ``right``/``bottom`` of 0 also means the far edge, matching
+    the UI defaults. Reversed corners are swapped and out-of-image coordinates
+    are clamped to the image instead of failing outright. Returns ``None`` when
+    the box does not intersect the image at all. With
+    ``right_is_exclusive=False`` (PIL rectangle semantics, inclusive far
+    corner) the far edge clamps to ``width - 1`` / ``height - 1``.
+    """
+    width, height = image.size
+    left = _coerce_coordinate(left, 0, "Left")
+    top = _coerce_coordinate(top, 0, "Top")
+    right = _coerce_coordinate(right, right_default, "Right")
+    bottom = _coerce_coordinate(bottom, bottom_default, "Bottom")
+    if zero_means_edge and right == 0:
+        right = width if right_is_exclusive else width - 1
+    if zero_means_edge and bottom == 0:
+        bottom = height if right_is_exclusive else height - 1
+    if right < left:
+        left, right = right, left
+    if bottom < top:
+        top, bottom = bottom, top
+    max_right = width if right_is_exclusive else width - 1
+    max_bottom = height if right_is_exclusive else height - 1
+    # Empty box (e.g. zero-size crop) keeps its (clamped) position so callers
+    # can produce a precise error; truly disjoint boxes clamp to an edge.
+    if left > max_right or right < 0 or top > max_bottom or bottom < 0:
+        return None
+    return (
+        max(0, min(left, max_right)),
+        max(0, min(top, max_bottom)),
+        max(0, min(right, max_right)),
+        max(0, min(bottom, max_bottom)),
+    )
+
+
 # ---------- Image Processing Functions ----------
 def apply_grayscale(image):
     return ImageOps.grayscale(image).convert("RGB")
@@ -349,14 +401,17 @@ def apply_rotate(image, degrees=90):
 
 
 def apply_crop(image, left=0, top=0, right=0, bottom=0):
-    w, h = image.size
-    left = max(0, int(left))
-    top = max(0, int(top))
-    right = w if int(right) == 0 else int(right)
-    bottom = h if int(bottom) == 0 else int(bottom)
-    if right <= left or bottom <= top or right > w or bottom > h:
-        raise HTTPException(status_code=400, detail="Invalid crop bounds")
-    return image.crop((left, top, right, bottom))
+    box = _clamp_box(image, left, top, right, bottom)
+    if box is None or box[2] <= box[0] or box[3] <= box[1]:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"Invalid crop bounds ({left}, {top}, {right}, {bottom}) for a "
+                f"{image.width}x{image.height} image (width x height); "
+                "right/bottom of 0 means the image edge"
+            ),
+        )
+    return image.crop(box)
 
 
 def apply_affine(image, translate_x=0, translate_y=0, scale=1.0, shear_x=0.0, shear_y=0.0, angle=0.0):
@@ -417,8 +472,15 @@ def add_text(image, text="Text", x=10, y=10, font_size=48):
 
 def draw_black(image, left=0, top=0, right=10, bottom=10):
     result = image.copy()
+    box = _clamp_box(
+        image, left, top, right, bottom,
+        right_is_exclusive=False, right_default=10, bottom_default=10,
+        zero_means_edge=False,
+    )
+    if box is None:
+        # Rectangle entirely outside the image: nothing to draw.
+        return result
     d = ImageDraw.Draw(result)
-    box = (int(left), int(top), int(right), int(bottom))
     d.rectangle(box, fill=(0, 0, 0))
     return result
 
@@ -453,12 +515,16 @@ def apply_inpainting(
     refine_with_grabcut=False,
 ):
     w, h = image.size
-    left = max(0, int(left))
-    top = max(0, int(top))
-    right = w if int(right) == 0 else int(right)
-    bottom = h if int(bottom) == 0 else int(bottom)
-    if right <= left or bottom <= top or right > w or bottom > h:
-        raise HTTPException(status_code=400, detail="Invalid inpaint region")
+    box = _clamp_box(image, left, top, right, bottom)
+    if box is None or box[2] <= box[0] or box[3] <= box[1]:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"Invalid inpaint region ({left}, {top}, {right}, {bottom}) for a "
+                f"{w}x{h} image (width x height); right/bottom of 0 means the image edge"
+            ),
+        )
+    left, top, right, bottom = box
     cv = pil_to_cv(image)
     mask = np.zeros((h, w), dtype=np.uint8)
     mask[top:bottom, left:right] = 255
@@ -651,8 +717,8 @@ LABS = {
             "crop": {"name": "Crop", "parameters": [
                 {"id": "left", "label": "Left", "type": "number", "default": 0, "min": 0, "max": 100000, "step": 1},
                 {"id": "top", "label": "Top", "type": "number", "default": 0, "min": 0, "max": 100000, "step": 1},
-                {"id": "right", "label": "Right", "type": "number", "default": 0, "min": 0, "max": 100000, "step": 1},
-                {"id": "bottom", "label": "Bottom", "type": "number", "default": 0, "min": 0, "max": 100000, "step": 1}
+                {"id": "right", "label": "Right (0 = image width)", "type": "number", "default": 0, "min": 0, "max": 100000, "step": 1},
+                {"id": "bottom", "label": "Bottom (0 = image height)", "type": "number", "default": 0, "min": 0, "max": 100000, "step": 1}
             ]},
             "collage": {"name": "2x2 Collage", "parameters": []},
             "affine_transform": {"name": "Affine Transformation", "parameters": [

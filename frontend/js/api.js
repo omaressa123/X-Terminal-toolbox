@@ -2,6 +2,16 @@
 
 const BASE = "";
 
+function errorMessage(text, fallback) {
+  try {
+    const data = JSON.parse(text);
+    if (typeof data?.detail === "string" && data.detail) return data.detail;
+  } catch {
+    // Not JSON; fall through to the raw text.
+  }
+  return text || fallback;
+}
+
 export const api = {
   async listLabs() {
     const res = await fetch(`${BASE}/api/labs`);
@@ -22,7 +32,7 @@ export const api = {
     });
     if (!res.ok) {
       const text = await res.text().catch(() => "");
-      throw new Error(text || `Upload failed (${res.status})`);
+      throw new Error(errorMessage(text, `Upload failed (${res.status})`));
     }
     return res.json();
   },
@@ -40,7 +50,7 @@ export const api = {
     );
     if (!res.ok) {
       const text = await res.text().catch(() => "");
-      throw new Error(text || `Processing failed (${res.status})`);
+      throw new Error(errorMessage(text, `Processing failed (${res.status})`));
     }
     if (res.headers.get("content-type")?.includes("application/json")) {
       const payload = await res.json();
@@ -96,7 +106,7 @@ export const api = {
     });
     if (!res.ok) {
       const text = await res.text().catch(() => "");
-      throw new Error(text || `Comparison failed (${res.status})`);
+      throw new Error(errorMessage(text, `Comparison failed (${res.status})`));
     }
     return res.json();
   },
